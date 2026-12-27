@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<title>เพลงของฉัน</title>
+<meta name="claude:search" content="เครื่องเล่นเพลงจากไฟล์ในโทรศัพท์ เลือกเพลงหลายไฟล์ เล่นต่อเนื่อง สุ่ม เล่นซ้ำ และควบคุมจากหน้าจอล็อก A local file music player.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<link href="https://fonts.googleapis.com/css2?family=Mitr:wght@300;500&display=swap" rel="stylesheet">
+<style>
+:root{box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);--bg:#eef0fb;--ink:#1d1b3a;--soft:#62608a;--line:#d3d5ee;--hot:#f5a800;color-scheme:light}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#181632;--ink:#f1f0ff;--soft:#a5a2cc;--line:#343158;--hot:#ffc233;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#181632;--ink:#f1f0ff;--soft:#a5a2cc;--line:#343158;--hot:#ffc233;color-scheme:dark}
+*{box-sizing:inherit}
+body{margin:0;background:var(--bg);color:var(--ink);font:300 16px/1.5 Mitr,system-ui,sans-serif}
+main{max-width:440px;margin:auto;padding:20px}
+#disc{width:min(56vw,220px);aspect-ratio:1;margin:auto;border-radius:50%;background:radial-gradient(circle,var(--bg) 0 5%,var(--hot) 6% 30%,transparent 31%),repeating-radial-gradient(circle,#0d0c1c 0 3px,#2b2947 4px 5px);animation:s 4s linear infinite paused;position:relative}
+#disc::after{content:"";position:absolute;top:38%;left:48%;width:4%;height:8%;background:#1d1b3a}
+#disc.on{animation-play-state:running}
+@keyframes s{to{transform:rotate(1turn)}}
+@media (prefers-reduced-motion:reduce){#disc{animation:none}}
+h1{font:500 20px Mitr,system-ui,sans-serif;text-align:center;margin:16px 0 8px;overflow-wrap:anywhere}
+input[type=range]{width:100%;accent-color:var(--hot)}
+.row{display:flex;justify-content:space-between;align-items:center;gap:8px}
+button,label.add{font:inherit;color:inherit;background:none;border:1px solid var(--line);border-radius:99px;padding:10px 14px;cursor:pointer}
+#play{background:var(--hot);color:#1d1b3a;border:0;font-weight:500;min-width:96px}
+button[aria-pressed=true]{border-color:var(--hot);background:var(--hot);color:#1d1b3a}
+label.add{display:block;text-align:center;margin:20px 0 8px;border-style:dashed}
+label.add:focus-within{outline:2px solid var(--hot)}
+input[type=file]{position:absolute;opacity:0;width:1px;height:1px}
+ul{list-style:none;margin:0;padding:0}
+li{display:flex;border-bottom:1px solid var(--line)}
+li button{border:0;border-radius:0;padding:12px 4px}
+li button:first-child{flex:1;text-align:left;overflow-wrap:anywhere}
+li.cur button:first-child{font-weight:500;box-shadow:inset 4px 0 var(--hot);padding-left:12px}
+p{color:var(--soft);font-size:14px}
+</style>
+</head>
+<body>
+<main>
+<div id="disc"></div>
+<h1 id="title">เพิ่มเพลงเพื่อเริ่มฟัง</h1>
+<input type="range" id="seek" value="0" min="0" max="1000" aria-label="ตำแหน่งเพลง">
+<div class="row"><span id="now">0:00</span><span id="dur">0:00</span></div>
+<div class="row"><button id="prev">ก่อนหน้า</button><button id="play">เล่น</button><button id="next">ถัดไป</button></div>
+<div class="row" style="justify-content:center;margin-top:10px"><button id="shuf" aria-pressed="false">สุ่มเพลง</button><button id="one" aria-pressed="false">ซ้ำเพลงเดียว</button></div>
+<label class="add">เพิ่มเพลงจากเครื่อง<input type="file" id="file" multiple accept="audio/*,.mp3,.m4a,.aac,.flac,.wav,.ogg"></label>
+<p id="msg" role="status"></p>
+<ul id="list"></ul>
+<p>กดเล่นหนึ่งครั้งแล้วปิดหน้าจอได้ อย่าปิดแท็บหรือปัดแอพ Brave ทิ้ง</p>
+</main>
+<audio id="a" preload="auto"></audio>
+<script>
+const $=id=>document.getElementById(id),a=$('a');
+let songs=[],cur=-1,url=null,db=null,shuf=false,one=false,fails=0;
+const say=t=>$('msg').textContent=t;
+const fmt=s=>isFinite(s)?Math.floor(s/60)+':'+String(Math.floor(s%60)).padStart(2,'0'):'0:00';
+
+function store(mode){return db.transaction('s',mode).objectStore('s')}
+try{
+  const r=indexedDB.open('mymusic',1);
+  r.onupgradeneeded=()=>r.result.createObjectStore('s',{keyPath:'id',autoIncrement:true});
+  r.onsuccess=()=>{db=r.result;const g=store('readonly').getAll();g.onsuccess=()=>{songs=g.result.concat(songs.filter(s=>!s.id));draw()}};
+}catch(e){say('เบราว์เซอร์นี้บันทึกเพลงไว้ไม่ได้ ต้องเลือกใหม่ทุกครั้ง')}
+
+$('file').onchange=e=>{
+  for(const f of e.target.files){
+    const s={name:f.name.replace(/\.[^.]+$/,''),blob:f};
+    songs.push(s);
+    if(db)try{
+      const q=store('readwrite').add({name:s.name,blob:f});
+      q.onsuccess=()=>s.id=q.result;
+      q.onerror=()=>say('พื้นที่ไม่พอ บางเพลงจะหายเมื่อปิดหน้านี้');
+    }catch(err){say('บันทึกเพลงไม่ได้ แต่ยังเล่นได้ตอนนี้')}
+  }
+  e.target.value='';draw();
+};
+
+// ใช้ audio ตัวเดียวและเปลี่ยนเพลงทันที เพื่อให้เล่นต่อได้ตอนจอดับ
+function load(i){
+  if(!songs[i])return;
+  cur=i;
+  if(url)URL.revokeObjectURL(url);
+  url=URL.createObjectURL(songs[i].blob);
+  a.src=url;
+  a.play().catch(()=>say('แตะปุ่มเล่นอีกครั้ง'));
+  $('title').textContent=songs[i].name;
+  if('mediaSession' in navigator)navigator.mediaSession.metadata=new MediaMetadata({title:songs[i].name,artist:'เพลงของฉัน'});
+  draw();
+}
+function step(d){
+  const n=songs.length;if(!n)return;
+  let i=(cur+d+n)%n;
+  if(shuf&&n>1)do{i=Math.floor(Math.random()*n)}while(i===cur);
+  load(i);
+}
+function toggle(){
+  if(cur<0)return load(0);
+  a.paused?a.play().catch(()=>say('เล่นไฟล์นี้ไม่ได้')):a.pause();
+}
+function draw(){
+  $('list').textContent='';
+  songs.forEach((s,i)=>{
+    const li=document.createElement('li'),b=document.createElement('button'),x=document.createElement('button');
+    if(i===cur)li.className='cur';
+    b.textContent=s.name;b.onclick=()=>load(i);
+    x.textContent='ลบ';x.onclick=()=>{
+      if(db&&s.id)try{store('readwrite').delete(s.id)}catch(e){}
+      songs.splice(i,1);
+      if(i===cur){a.pause();a.removeAttribute('src');cur=-1;$('title').textContent='เลือกเพลง'}
+      else if(i<cur)cur--;
+      draw();
+    };
+    li.append(b,x);$('list').append(li);
+  });
+}
+$('play').onclick=toggle;
+$('next').onclick=()=>step(1);
+$('prev').onclick=()=>step(-1);
+$('shuf').onclick=e=>e.target.setAttribute('aria-pressed',shuf=!shuf);
+$('one').onclick=e=>e.target.setAttribute('aria-pressed',one=!one);
+a.onended=()=>one?load(cur):step(1);
+a.onerror=()=>{if(cur<0)return;say('ข้ามไฟล์ที่เล่นไม่ได้: '+songs[cur].name);if(++fails<songs.length)step(1)};
+function state(on){
+  $('play').textContent=on?'หยุด':'เล่น';
+  $('disc').classList.toggle('on',on);
+  if('mediaSession' in navigator)navigator.mediaSession.playbackState=on?'playing':'paused';
+}
+a.onplaying=()=>{fails=0;state(true)};
+a.onpause=()=>state(false);
+try{if(navigator.audioSession)navigator.audioSession.type='playback'}catch(e){}
+a.ontimeupdate=()=>{
+  // iOS อาจไม่ยอมเริ่มเพลงใหม่หลังเพลงจบตอนล็อกจอ จึงเปลี่ยนก่อนจบเล็กน้อย
+  if(!a.paused&&!a.seeking&&a.duration>1&&a.duration-a.currentTime<0.35){one?a.currentTime=0:step(1);return}$('now').textContent=fmt(a.currentTime);$('dur').textContent=fmt(a.duration);$('seek').value=a.duration?a.currentTime/a.duration*1000:0};
+$('seek').oninput=e=>{if(a.duration)a.currentTime=e.target.value/1000*a.duration};
+if('mediaSession' in navigator){
+  const h={play:()=>a.play(),pause:()=>a.pause(),nexttrack:()=>step(1),previoustrack:()=>step(-1),seekto:d=>a.currentTime=d.seekTime};
+  for(const k in h)try{navigator.mediaSession.setActionHandler(k,h[k])}catch(e){}
+}
+</script>
+</body>
+</html>
